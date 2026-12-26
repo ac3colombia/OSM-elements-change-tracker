@@ -1,0 +1,10 @@
+{
+ "ciclovia_bogota": {
+  "titulo": "Ciclovía dominical de Bogotá y Soacha (segmentos)",
+  "consulta": "rel[\"route\"=\"bicycle\"][\"name\"~\"^Ciclov[ií](a|da)\"](4.40,-74.30,4.85,-73.95);"
+ },
+ "giros_ciclovia": {
+  "titulo": "Restricciones de giro en horario de ciclovía (Bogotá)",
+  "consulta": "relation[\"restriction:conditional\"][\"name\"=\"Ciclovia\"];"
+ }
+}
