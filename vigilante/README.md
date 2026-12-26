@@ -9,6 +9,7 @@ Versión en Python del rastreador de cambios. Vigila **temas**: grupos de relaci
   - En un giro, revisa que haya from, via y to, y que el via toque las dos vías.
   - En una ruta, revisa que no aumente el número de tramos sueltos.
   - Si la validación falla, la copia buena no se reemplaza.
+- **Solo daños:** por defecto (`"modo": "danos"`) los cambios válidos actualizan la copia buena en silencio; solo se avisa cuando una relación queda dañada, con las ediciones posibles causantes y un mensaje sugerido para el mapeador. Un mismo daño se avisa una sola vez.
 - **Avisos:** salen por el bot de Telegram de AC3 (`--avisar`), no por correo con mutt.
 
 ## Uso

@@ -38,7 +38,10 @@ def overpass(q, intentos=3):
     for i in range(intentos):
         try:
             req = urllib.request.Request(OVERPASS, data=datos, headers={"User-Agent": UA})
-            return urllib.request.urlopen(req, timeout=300).read()
+            r = urllib.request.urlopen(req, timeout=300).read()
+            if b"runtime error" in r[:3000] or b"<remark> runtime" in r or b"OSM3S Response" in r[:600]:
+                raise RuntimeError("Overpass devolvió un error: " + r[:3000].decode("utf-8", "replace").split("Error</strong>:")[-1][:200])
+            return r
         except Exception as e:
             if i == intentos - 1: raise
             time.sleep(30 * (i + 1))
@@ -139,11 +142,16 @@ def adyacencia(foto, vias):
 
 
 def validar(foto, ref=None):
-    """Devuelve (problemas, componentes_por_relación)."""
+    """Devuelve (problemas [(rid, texto)], componentes_por_relación)."""
     prob, comp = [], {}
+    class _P(list):
+        rid = None
+        def append(self, t): list.append(self, (self.rid, t))
+    prob = _P()
     for rid, r in foto["rel"].items():
         t = r["tags"]
         nom = "Relación %s %s" % (rid, t.get("name", ""))
+        prob.rid = rid
         if t.get("type") == "restriction" or any(k.startswith("restriction") for k in t):
             fr = [m for m in r["mb"] if m[2] == "from"]; to = [m for m in r["mb"] if m[2] == "to"]
             vi = [m for m in r["mb"] if m[2] == "via"]
@@ -156,8 +164,12 @@ def validar(foto, ref=None):
             if vi[0][0] == "node" and fr[0][0] == "way" and to[0][0] == "way":
                 n = vi[0][1]
                 for m in fr + to:
-                    if m[1] in foto["way"] and n not in foto["way"][m[1]]["nds"]:
+                    if m[1] not in foto["way"]: continue
+                    nds = foto["way"][m[1]]["nds"]
+                    if n not in nds:
                         prob.append("%s: la vía %s (%s) ya no toca el nodo via %s." % (nom, m[1], m[2], n))
+                    elif n not in (nds[0], nds[-1]):
+                        prob.append("%s: el nodo via %s quedó en la mitad de la vía %s (%s), no en un extremo; la vía se debe partir en ese nodo." % (nom, n, m[1], m[2]))
         elif t.get("type") == "route" or t.get("route"):
             vias = [m[1] for m in r["mb"] if m[0] == "way" and m[2] in ("", "forward", "backward")]
             faltan = [w for w in vias if w not in foto["way"]]
@@ -166,7 +178,33 @@ def validar(foto, ref=None):
             comp[rid] = k
             if ref and rid in ref and k > ref[rid]:
                 prob.append("%s: quedó partida en %d tramos sueltos (antes %d)." % (nom, k, ref[rid]))
-    return prob, comp
+    return list(prob), comp
+
+
+def culpables(viejo, nuevo, rid):
+    """Ediciones posteriores a la copia buena en la relación, sus vías y sus nodos."""
+    ed = {}
+    def mirar(tipo, i):
+        a, b = viejo[tipo].get(i), nuevo[tipo].get(i)
+        if b and (not a or a["v"] != b["v"]):
+            k = (b.get("u"), b.get("cs")); ed.setdefault(k, {"t": b.get("t"), "obj": []})["obj"].append("%s/%s" % ({"rel": "relation"}.get(tipo, tipo), i))
+    r = nuevo["rel"].get(rid) or viejo["rel"].get(rid)
+    mirar("rel", rid)
+    for t, i, _ in (r or {}).get("mb", []) + (viejo["rel"].get(rid) or {}).get("mb", []):
+        if t == "way":
+            mirar("way", i)
+            for n in (nuevo["way"].get(i) or viejo["way"].get(i) or {}).get("nds", []): mirar("node", n)
+    # vías miembro que desaparecieron: sin autor en la copia nueva
+    return sorted(ed.items(), key=lambda kv: kv[1]["t"] or "", reverse=True)
+
+
+def mensaje_mapeador(usuario, cs, rel, nombre_rel, problema):
+    return ("Hola %s, gracias por tus aportes a OpenStreetMap. Revisando el changeset %s vimos que la relación %s (%s) "
+            "quedó con un problema: %s\n"
+            "Esa relación la usan las aplicaciones de rutas para la ciclovía de los domingos, así que un error ahí afecta a muchos ciclistas. "
+            "¿Podrías revisarla? Si quieres, te ayudamos a corregirla. Puedes verla en https://www.openstreetmap.org/relation/%s "
+            "y validarla en JOSM (complemento «relation toolbox») o en https://ra.osmsurround.org/analyzeRelation?relationId=%s\n"
+            "Un saludo, AC3 - capítulo de OpenStreetMap en Colombia." % (usuario, cs, rel, nombre_rel, problema.split(": ", 1)[-1], rel, rel))
 
 
 def correr(nombre, tema, dirb, avisar_cmd):
@@ -176,28 +214,49 @@ def correr(nombre, tema, dirb, avisar_cmd):
     if not ids: print(nombre, ": sin relaciones"); return
     nuevo = bajar(ids)
     if not os.path.exists(fbuena):
-        _, comp = validar(nuevo); nuevo["componentes"] = comp
+        p0, comp = validar(nuevo); nuevo["componentes"] = comp; nuevo["problemas"] = [t for _, t in p0]
         json.dump(nuevo, open(fbuena, "w")); print(nombre, ": primera copia guardada,", len(nuevo["rel"]), "relaciones"); return
     viejo = json.load(open(fbuena))
     cambios = comparar(viejo, nuevo)
-    prob, comp = validar(nuevo, viejo.get("componentes"))
-    if not cambios and not prob:
-        print(nombre, ": sin cambios (datos hasta", nuevo["osm_base"], ")"); return
+    todos, comp = validar(nuevo, viejo.get("componentes"))
+    ya = set(viejo.get("problemas", []))
+    prob = [(r, t) for r, t in todos if t not in ya]          # solo daños NUEVOS
+    modo = tema.get("modo", "danos")                         # danos: avisa solo si algo se rompe
+    fav = os.path.join(dirb, nombre + ".avisados.json")
+    avisados = set(json.load(open(fav))) if os.path.exists(fav) else set()
+    if not prob:
+        nuevo["componentes"] = comp; nuevo["problemas"] = [t for _, t in todos]
+        json.dump(nuevo, open(fbuena, "w"))
+        if os.path.exists(fav): os.remove(fav)
+        if modo == "danos" or not cambios:
+            print(nombre, ": %d cambios válidos, nada roto (datos hasta %s)" % (len(cambios), nuevo["osm_base"])); return
+    elif {t for _, t in prob} <= avisados:
+        print(nombre, ": daños ya avisados siguen sin corregir:", len(prob)); return
     lineas = ["%s — %s" % (tema.get("titulo", nombre), time.strftime("%Y-%m-%d")),
               "Datos de OSM hasta %s (antes %s)." % (nuevo["osm_base"], viejo.get("osm_base", "?")), ""]
     if prob:
-        lineas += ["[!] PROBLEMAS — se sigue usando la copia anterior:"] + ["• " + p for p in prob] + [""]
-    if cambios:
+        lineas += ["[!] RELACIONES DAÑADAS — se sigue usando la copia anterior:"]
+        for rid, t in prob:
+            lineas.append("• " + t)
+            cul = culpables(viejo, nuevo, rid)
+            if cul:
+                lineas.append("  Ediciones desde la última copia buena:")
+                for (u, cs), d in cul[:5]:
+                    lineas.append("  - %s, changeset %s (%s): %s" % (u, cs, (d["t"] or "")[:16].replace("T", " "), ", ".join(d["obj"][:4])))
+                (u, cs), _ = cul[0]
+                nom = (nuevo["rel"].get(rid) or viejo["rel"].get(rid) or {}).get("tags", {}).get("name", "")
+                lineas += ["  Mensaje sugerido para comentar en https://www.openstreetmap.org/changeset/%s :" % cs,
+                           "  «" + mensaje_mapeador(u, cs, rid, nom, t) + "»"]
+        lineas.append("")
+    if cambios and modo != "danos":
         lineas += ["Cambios:"] + ["• " + x for x in cambios[:40]]
         if len(cambios) > 40: lineas.append("… y %d más." % (len(cambios) - 40))
     lineas += ["", "Ver cada cambio: https://www.openstreetmap.org/changeset/<número>"]
     finf = os.path.join(dirb, "%s.%s.txt" % (nombre, time.strftime("%Y%m%d-%H%M")))
     open(finf, "w").write("\n".join(lineas))
-    if not prob:
-        nuevo["componentes"] = comp
-        json.dump(nuevo, open(fbuena, "w"))
-    else:
+    if prob:
         json.dump(nuevo, open(os.path.join(dirb, nombre + ".rechazada.json"), "w"))
+        json.dump(sorted({t for _, t in prob} | avisados), open(fav, "w"))
     print("\n".join(lineas))
     if avisar_cmd:
         subprocess.run(avisar_cmd.format(tema=nombre, archivo=finf), shell=True)

@@ -5,6 +5,6 @@
  },
  "giros_ciclovia": {
   "titulo": "Restricciones de giro en horario de ciclovía (Bogotá)",
-  "consulta": "relation[\"restriction:conditional\"][\"name\"=\"Ciclovia\"];"
+  "consulta": "relation[\"restriction:conditional\"][\"name\"=\"Ciclovia\"](4.40,-74.30,4.85,-73.95);"
  }
 }
