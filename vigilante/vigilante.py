@@ -28,7 +28,7 @@ correo con mutt). AC3, diciembre de 2026.
 import argparse, hashlib, json, math, os, subprocess, sys, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 
-OVERPASS = "https://overpass.osm.lat/api/interpreter"
+OVERPASS = "https://overpass.ac3.org.co/api/interpreter"
 UMBRAL_M = 1.0          # movimientos menores se consideran ruido
 UA = "AC3-vigilante-tematico/0.1"
 

@@ -3,7 +3,7 @@
 Versión en Python del rastreador de cambios. Vigila **temas**: grupos de relaciones de OSM con todos sus miembros. El original vigilaba una lista de objetos, uno por uno.
 
 ## Diferencias con `verifier.sh`
-- **Consultas:** hace una sola consulta por tema a `overpass.osm.lat`, con `rel(...); (._;>>;); out meta;`. `verifier.sh` hacía una consulta por objeto a overpass-api.de.
+- **Consultas:** hace una sola consulta por tema a `overpass.ac3.org.co`, con `rel(...); (._;>>;); out meta;`. `verifier.sh` hacía una consulta por objeto a overpass-api.de.
 - **Comparación:** compara contra la última copia **buena**. Detecta miembros y roles que cambian, vías que cambian de nodos o de tags, y nodos movidos más de 1 m. Cada cambio sale con su autor y su changeset.
 - **Validación:**
   - En un giro, revisa que haya from, via y to, y que el via toque las dos vías.
